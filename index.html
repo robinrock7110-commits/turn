@@ -1,0 +1,1397 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>智能排班與薪資統計系統 Pro</title>
+    <!-- 引入 Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- 引入 Google Fonts: Noto Sans TC 與 Inter -->
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+TC:wght@400;500;700&display=swap" rel="stylesheet">
+    <!-- 引入 FontAwesome 圖示 -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    fontFamily: {
+                        sans: ['Inter', 'Noto Sans TC', 'sans-serif'],
+                    }
+                }
+            }
+        }
+    </script>
+    <style>
+        /* 列印模式專屬樣式 */
+        @media print {
+            body {
+                background-color: white !important;
+                color: black !important;
+                font-size: 12px;
+            }
+            .no-print {
+                display: none !important;
+            }
+            .print-full-width {
+                grid-column: span 12 / span 12 !important;
+                width: 100% !important;
+                box-shadow: none !important;
+                border: none !important;
+                padding: 0 !important;
+            }
+            .print-break-before {
+                page-break-before: always;
+            }
+            #calendarGrid > div {
+                min-height: 95px !important;
+                border-color: #cbd5e1 !important;
+            }
+        }
+        /* 拖曳時的視覺回饋 */
+        .dragging {
+            opacity: 0.4;
+        }
+        .drag-over {
+            border-color: #4f46e5 !important;
+            background-color: #eef2ff !important;
+            border-style: dashed !important;
+            border-width: 2px !important;
+        }
+    </style>
+</head>
+<body class="bg-slate-50 text-slate-800 antialiased min-h-screen flex flex-col">
+
+    <!-- 頂部導覽列 -->
+    <header class="bg-white border-b border-slate-200 sticky top-0 z-30 shadow-sm no-print">
+        <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between">
+            <div class="flex items-center space-x-3">
+                <div class="bg-indigo-600 text-white p-2 rounded-xl shadow-sm">
+                    <i class="fa-solid fa-calendar-check text-xl"></i>
+                </div>
+                <div>
+                    <h1 class="text-lg sm:text-xl font-bold text-slate-900 tracking-tight">智能排班與薪資系統 <span class="text-xs bg-indigo-100 text-indigo-700 px-2 py-0.5 rounded-full font-semibold ml-1">PRO</span></h1>
+                </div>
+            </div>
+            <div class="flex items-center space-x-2">
+                <button onclick="openSettingsModal()" class="inline-flex items-center px-3 py-2 border border-slate-300 shadow-sm text-sm font-medium rounded-xl text-slate-700 bg-white hover:bg-slate-50 transition" title="設定時薪、假日倍率與工時上限">
+                    <i class="fa-solid fa-sliders mr-1.5 text-indigo-600"></i>
+                    <span class="hidden md:inline">薪資與上限設定</span>
+                    <span class="md:hidden">設定</span>
+                </button>
+                <button onclick="window.print()" class="inline-flex items-center px-3 py-2 border border-slate-300 shadow-sm text-sm font-medium rounded-xl text-slate-700 bg-white hover:bg-slate-50 transition" title="列印月曆或儲存為 PDF">
+                    <i class="fa-solid fa-print mr-1.5 text-slate-600"></i>
+                    <span class="hidden sm:inline">列印 / PDF</span>
+                </button>
+                <button onclick="exportToCSV()" class="inline-flex items-center px-3 py-2 border border-transparent shadow-sm text-sm font-medium rounded-xl text-white bg-indigo-600 hover:bg-indigo-700 transition">
+                    <i class="fa-solid fa-file-csv mr-1.5"></i>
+                    <span class="hidden sm:inline">匯出報表</span>
+                </button>
+            </div>
+        </div>
+    </header>
+
+    <!-- 提示訊息框 (取代 alert) -->
+    <div id="toastContainer" class="fixed bottom-5 right-5 z-50 flex flex-col space-y-2 pointer-events-none no-print"></div>
+
+    <!-- 主內容區 -->
+    <main class="flex-grow max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
+        
+        <!-- 上半部：排班表單 + 月曆檢視 -->
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+            
+            <!-- 左側：新增/編輯排班表單 (佔 4 欄，列印時隱藏) -->
+            <div class="lg:col-span-4 space-y-6 no-print">
+                <div id="formCard" class="bg-white rounded-2xl shadow-sm border border-slate-200 p-6 transition-all">
+                    <div class="flex items-center justify-between mb-4">
+                        <h2 id="formTitle" class="text-lg font-bold text-slate-900 flex items-center">
+                            <i class="fa-solid fa-user-clock text-indigo-600 mr-2"></i>
+                            <span>新增排班時段</span>
+                        </h2>
+                        <button type="button" id="cancelEditBtn" onclick="exitEditMode()" class="hidden text-xs bg-slate-100 hover:bg-slate-200 text-slate-700 px-2.5 py-1 rounded-lg font-medium transition">
+                            取消編輯
+                        </button>
+                    </div>
+                    
+                    <form id="shiftForm" class="space-y-4">
+                        <input type="hidden" id="editingShiftId" value="">
+
+                        <!-- 姓名輸入 -->
+                        <div>
+                            <label for="staffName" class="block text-sm font-medium text-slate-700 mb-1">人員姓名 <span class="text-rose-500">*</span></label>
+                            <div class="relative">
+                                <input type="text" id="staffName" list="staffList" required placeholder="請輸入或選擇姓名" 
+                                    class="w-full rounded-xl border border-slate-300 px-4 py-2.5 text-slate-900 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-200 outline-none transition">
+                                <datalist id="staffList"></datalist>
+                            </div>
+                        </div>
+
+                        <!-- 排班日期 (支援單日或月曆多選批次模式) -->
+                        <div>
+                            <div class="flex items-center justify-between mb-1">
+                                <label for="shiftDate" class="block text-sm font-medium text-slate-700">排班日期 <span class="text-rose-500">*</span></label>
+                                <button type="button" id="batchModeToggle" onclick="toggleBatchMode()" class="text-xs font-semibold text-indigo-600 hover:text-indigo-800 flex items-center bg-indigo-50 px-2 py-0.5 rounded-md transition">
+                                    <i class="fa-regular fa-square-check mr-1"></i>
+                                    <span id="batchModeText">開啟多日勾選</span>
+                                </button>
+                            </div>
+                            
+                            <!-- 單日選擇器 -->
+                            <div id="singleDateWrapper">
+                                <input type="date" id="shiftDate" 
+                                    class="w-full rounded-xl border border-slate-300 px-4 py-2.5 text-slate-900 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-200 outline-none transition">
+                            </div>
+
+                            <!-- 批次多選日期顯示區 -->
+                            <div id="batchDateWrapper" class="hidden bg-indigo-50/70 border border-indigo-200 rounded-xl p-3 space-y-2">
+                                <div class="flex items-center justify-between text-xs text-indigo-800 font-medium">
+                                    <span>已勾選 <strong id="selectedDatesCount" class="text-indigo-600 text-sm">0</strong> 個日期 (請點擊右側月曆)</span>
+                                    <button type="button" onclick="clearBatchDates()" class="text-rose-600 hover:underline">清空</button>
+                                </div>
+                                <div id="selectedDatesBadges" class="flex flex-wrap gap-1.5 max-h-24 overflow-y-auto">
+                                    <span class="text-xs text-slate-400 italic">尚未勾選任何日期...</span>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- 快速班別預設按鈕 -->
+                        <div>
+                            <label class="block text-xs font-medium text-slate-500 mb-1.5">快速套用班別時段</label>
+                            <div class="grid grid-cols-3 gap-2">
+                                <button type="button" onclick="applyPreset(9, 17)" class="py-1.5 px-2 text-xs font-medium rounded-lg border border-slate-200 bg-slate-50 hover:bg-indigo-50 hover:border-indigo-300 hover:text-indigo-700 transition text-center">
+                                    <i class="fa-regular fa-sun text-amber-500 mr-1"></i>早班 09-17
+                                </button>
+                                <button type="button" onclick="applyPreset(14, 22)" class="py-1.5 px-2 text-xs font-medium rounded-lg border border-slate-200 bg-slate-50 hover:bg-indigo-50 hover:border-indigo-300 hover:text-indigo-700 transition text-center">
+                                    <i class="fa-regular fa-moon text-indigo-500 mr-1"></i>晚班 14-22
+                                </button>
+                                <button type="button" onclick="applyPreset(9, 21)" class="py-1.5 px-2 text-xs font-medium rounded-lg border border-slate-200 bg-slate-50 hover:bg-indigo-50 hover:border-indigo-300 hover:text-indigo-700 transition text-center">
+                                    <i class="fa-solid fa-business-time text-emerald-600 mr-1"></i>全天 09-21
+                                </button>
+                            </div>
+                        </div>
+
+                        <!-- 起訖時間 (以小時為單位) -->
+                        <div class="grid grid-cols-2 gap-3">
+                            <div>
+                                <label for="startHour" class="block text-sm font-medium text-slate-700 mb-1">開始時間</label>
+                                <select id="startHour" class="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-slate-900 bg-white focus:border-indigo-500 focus:ring-2 focus:ring-indigo-200 outline-none transition">
+                                </select>
+                            </div>
+                            <div>
+                                <label for="endHour" class="block text-sm font-medium text-slate-700 mb-1">結束時間</label>
+                                <select id="endHour" class="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-slate-900 bg-white focus:border-indigo-500 focus:ring-2 focus:ring-indigo-200 outline-none transition">
+                                </select>
+                            </div>
+                        </div>
+
+                        <!-- 預計時數提示 -->
+                        <div class="bg-slate-100 rounded-xl p-3 flex items-center justify-between text-sm">
+                            <span class="text-slate-600 font-medium">單日排班時數：</span>
+                            <span id="previewDuration" class="text-indigo-700 font-bold text-base">8 小時</span>
+                        </div>
+
+                        <!-- 提交按鈕 -->
+                        <button type="submit" id="submitBtn" class="w-full bg-indigo-600 hover:bg-indigo-700 text-white font-semibold py-3 px-4 rounded-xl shadow-sm hover:shadow transition flex items-center justify-center space-x-2">
+                            <i class="fa-solid fa-plus"></i>
+                            <span>加入排班表</span>
+                        </button>
+                    </form>
+                </div>
+
+                <!-- 快速篩選與操作卡片 -->
+                <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-6">
+                    <h3 class="text-sm font-bold text-slate-900 uppercase tracking-wider mb-3">檢視篩選與管理</h3>
+                    <div class="space-y-3">
+                        <div>
+                            <label for="filterStaff" class="block text-xs font-medium text-slate-500 mb-1">篩選特定人員</label>
+                            <select id="filterStaff" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm text-slate-800 bg-white focus:border-indigo-500 outline-none">
+                                <option value="ALL">顯示所有人員</option>
+                            </select>
+                        </div>
+                        <div class="pt-2 border-t border-slate-100 flex justify-between items-center">
+                            <span class="text-xs text-slate-500"><i class="fa-solid fa-hand-pointer mr-1"></i>支援拖曳班表至其他日期複製</span>
+                            <button type="button" onclick="confirmClearMonth()" class="text-xs text-rose-600 hover:text-rose-800 font-medium underline">
+                                清除本月排班
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 右側：月曆視圖 (佔 8 欄，列印時滿版) -->
+            <div class="lg:col-span-8 print-full-width bg-white rounded-2xl shadow-sm border border-slate-200 p-6 flex flex-col">
+                <!-- 月曆控制列 -->
+                <div class="flex flex-col sm:flex-row sm:items-center justify-between pb-4 border-b border-slate-200 gap-4">
+                    <div class="flex items-center space-x-4">
+                        <h2 id="currentMonthLabel" class="text-2xl font-bold text-slate-900">2026年 12月</h2>
+                        <div class="flex items-center bg-slate-100 rounded-xl p-1 no-print">
+                            <button onclick="changeMonth(-1)" class="p-2 rounded-lg hover:bg-white hover:shadow-sm text-slate-600 transition" title="上個月">
+                                <i class="fa-solid fa-chevron-left"></i>
+                            </button>
+                            <button onclick="goToToday()" class="px-3 py-1 text-sm font-medium text-slate-700 hover:bg-white hover:shadow-sm rounded-lg transition">
+                                今天
+                            </button>
+                            <button onclick="changeMonth(1)" class="p-2 rounded-lg hover:bg-white hover:shadow-sm text-slate-600 transition" title="下個月">
+                                <i class="fa-solid fa-chevron-right"></i>
+                            </button>
+                        </div>
+                    </div>
+                    
+                    <!-- 操作提示圖例 -->
+                    <div class="flex flex-wrap items-center gap-3 text-xs text-slate-500 no-print">
+                        <span class="flex items-center"><span class="w-2.5 h-2.5 rounded-full bg-amber-400 mr-1"></span>假日自動套用倍率</span>
+                        <span class="flex items-center"><i class="fa-solid fa-pen-to-square text-indigo-500 mr-1"></i>點擊班表可編輯</span>
+                    </div>
+                </div>
+
+                <!-- 星期標題列 -->
+                <div class="grid grid-cols-7 gap-1 sm:gap-2 text-center py-3 text-xs sm:text-sm font-semibold text-slate-500 border-b border-slate-100">
+                    <div class="text-rose-500">週日 (假日)</div>
+                    <div>週一</div>
+                    <div>週二</div>
+                    <div>週三</div>
+                    <div>週四</div>
+                    <div>週五</div>
+                    <div class="text-rose-500">週六 (假日)</div>
+                </div>
+
+                <!-- 月曆格子容器 -->
+                <div id="calendarGrid" class="grid grid-cols-7 gap-1 sm:gap-2 pt-2 flex-grow auto-rows-fr">
+                    <!-- 由 JS 動態渲染日期格子 -->
+                </div>
+            </div>
+        </div>
+
+        <!-- 下半部：當月總表 (工時、薪資統計 + 詳細時間紀錄) -->
+        <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-6 space-y-6 print-full-width print-break-before">
+            <div class="flex flex-col md:flex-row md:items-center justify-between border-b border-slate-200 pb-4 gap-4">
+                <div>
+                    <h2 class="text-lg font-bold text-slate-900 flex items-center">
+                        <i class="fa-solid fa-coins text-amber-500 mr-2"></i>
+                        <span id="summaryMonthTitle">2026年 12月</span> 排班工時與薪資總表
+                    </h2>
+                    <p class="text-sm text-slate-500 mt-0.5">自動區分平日與假日工時，並依據員工專屬時薪計算預估薪資與上限提醒</p>
+                </div>
+                <div class="flex flex-wrap items-center gap-3">
+                    <div class="bg-slate-100 px-4 py-2 rounded-xl text-sm font-medium text-slate-700">
+                        總工時：<span id="totalMonthHours" class="text-indigo-600 font-bold text-lg">0</span> 小時
+                    </div>
+                    <div class="bg-emerald-50 border border-emerald-200 px-4 py-2 rounded-xl text-sm font-medium text-emerald-800">
+                        預估總薪資：<span id="totalMonthPay" class="text-emerald-700 font-bold text-lg">$0</span>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 人員總工時與薪資卡片區 -->
+            <div>
+                <div class="flex items-center justify-between mb-3">
+                    <h3 class="text-sm font-bold text-slate-700">人員月工時與薪資統計</h3>
+                    <button onclick="openSettingsModal()" class="text-xs text-indigo-600 hover:underline no-print">
+                        <i class="fa-solid fa-gear mr-1"></i>調整時薪與工時上限
+                    </button>
+                </div>
+                <div id="staffSummaryCards" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                    <!-- 由 JS 動態生成人員統計卡片 -->
+                </div>
+            </div>
+
+            <!-- 詳細時間紀錄表格 -->
+            <div>
+                <h3 class="text-sm font-bold text-slate-700 mb-3">詳細出勤與薪資明細表</h3>
+                <div class="overflow-x-auto rounded-xl border border-slate-200">
+                    <table class="min-w-full divide-y divide-slate-200 text-sm">
+                        <thead class="bg-slate-50">
+                            <tr>
+                                <th scope="col" class="px-4 py-3 text-left font-semibold text-slate-700">日期 / 屬性</th>
+                                <th scope="col" class="px-4 py-3 text-left font-semibold text-slate-700">人員姓名</th>
+                                <th scope="col" class="px-4 py-3 text-left font-semibold text-slate-700">排班時間段</th>
+                                <th scope="col" class="px-4 py-3 text-left font-semibold text-slate-700">時數</th>
+                                <th scope="col" class="px-4 py-3 text-left font-semibold text-slate-700">預估薪資</th>
+                                <th scope="col" class="px-4 py-3 text-right font-semibold text-slate-700 no-print">操作</th>
+                            </tr>
+                        </thead>
+                        <tbody id="recordsTableBody" class="divide-y divide-slate-200 bg-white">
+                            <!-- 由 JS 動態渲染表格列 -->
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+    </main>
+
+    <!-- 薪資與工時上限設定 Modal -->
+    <div id="settingsModal" class="fixed inset-0 bg-slate-900/50 backdrop-blur-sm z-50 hidden flex items-center justify-center p-4 no-print">
+        <div class="bg-white rounded-2xl max-w-lg w-full p-6 shadow-xl max-h-[90vh] flex flex-col">
+            <div class="flex items-center justify-between border-b border-slate-200 pb-3 mb-4">
+                <h3 class="text-lg font-bold text-slate-900 flex items-center">
+                    <i class="fa-solid fa-sliders text-indigo-600 mr-2"></i>
+                    薪資費率與工時上限設定
+                </h3>
+                <button onclick="closeSettingsModal()" class="text-slate-400 hover:text-slate-600 p-1">
+                    <i class="fa-solid fa-xmark text-lg"></i>
+                </button>
+            </div>
+            
+            <div class="space-y-4 overflow-y-auto pr-1 flex-grow">
+                <!-- 全域費率與預設值 -->
+                <div class="bg-slate-50 p-4 rounded-xl border border-slate-200 space-y-3">
+                    <h4 class="text-xs font-bold text-slate-500 uppercase">全域預設規則</h4>
+                    <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                        <div>
+                            <label class="block text-xs font-medium text-slate-700 mb-1">預設基本時薪 ($)</label>
+                            <input type="number" id="settingDefaultRate" min="0" step="1" class="w-full rounded-lg border border-slate-300 px-3 py-1.5 text-sm">
+                        </div>
+                        <div>
+                            <label class="block text-xs font-medium text-slate-700 mb-1">假日薪資倍率</label>
+                            <input type="number" id="settingHolidayMult" min="1" max="5" step="0.01" class="w-full rounded-lg border border-slate-300 px-3 py-1.5 text-sm">
+                        </div>
+                        <div>
+                            <label class="block text-xs font-medium text-slate-700 mb-1">預設月工時上限 (h)</label>
+                            <input type="number" id="settingDefaultLimit" min="1" max="744" step="1" class="w-full rounded-lg border border-slate-300 px-3 py-1.5 text-sm">
+                        </div>
+                    </div>
+                    <p class="text-[11px] text-slate-500">* 週六與週日自動視為假日，套用假日薪資倍率計算。</p>
+                </div>
+
+                <!-- 個別員工設定 -->
+                <div>
+                    <h4 class="text-xs font-bold text-slate-500 uppercase mb-2">個別人員專屬設定</h4>
+                    <div id="individualStaffSettings" class="space-y-2">
+                        <!-- 由 JS 動態產生每位員工的時薪與上限輸入框 -->
+                    </div>
+                </div>
+            </div>
+
+            <div class="flex justify-end space-x-3 pt-4 border-t border-slate-200 mt-4">
+                <button onclick="closeSettingsModal()" class="px-4 py-2 rounded-xl border border-slate-300 text-slate-700 text-sm font-medium hover:bg-slate-50">
+                    取消
+                </button>
+                <button onclick="saveSettings()" class="px-4 py-2 rounded-xl bg-indigo-600 text-white text-sm font-medium hover:bg-indigo-700">
+                    儲存設定
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- 自訂確認對話框 Modal (取代 window.confirm) -->
+    <div id="confirmModal" class="fixed inset-0 bg-slate-900/50 backdrop-blur-sm z-50 hidden flex items-center justify-center p-4 no-print">
+        <div class="bg-white rounded-2xl max-w-sm w-full p-6 shadow-xl transform transition-all">
+            <div class="flex items-center space-x-3 text-rose-600 mb-3">
+                <div class="bg-rose-100 p-2 rounded-full">
+                    <i class="fa-solid fa-triangle-exclamation text-lg"></i>
+                </div>
+                <h3 id="modalTitle" class="text-lg font-bold text-slate-900">確認操作</h3>
+            </div>
+            <p id="modalMessage" class="text-sm text-slate-600 mb-6">確定要執行此操作嗎？此動作無法復原。</p>
+            <div class="flex justify-end space-x-3">
+                <button id="modalCancelBtn" class="px-4 py-2 rounded-xl border border-slate-300 text-slate-700 text-sm font-medium hover:bg-slate-50 transition">
+                    取消
+                </button>
+                <button id="modalConfirmBtn" class="px-4 py-2 rounded-xl bg-rose-600 text-white text-sm font-medium hover:bg-rose-700 transition">
+                    確定
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        /**
+         * 應用程式狀態與資料管理
+         */
+        let shifts = []; // { id, name, date: 'YYYY-MM-DD', startHour: Number, endHour: Number, duration: Number }
+        let appSettings = {
+            defaultRate: 200,
+            holidayMultiplier: 1.34,
+            defaultMaxHours: 160,
+            staffConfigs: {} // { [name]: { rate: Number, maxHours: Number } }
+        };
+
+        let currentDate = new Date(); // 當前月曆檢視的年月
+        let selectedStaffFilter = 'ALL';
+        
+        // 批次多日排班模式狀態
+        let isBatchMode = false;
+        let selectedBatchDates = new Set();
+
+        // 編輯模式狀態
+        let editingShiftId = null;
+
+        // 拖曳複製狀態
+        let draggedShiftId = null;
+
+        const colorPalettes = [
+            { bg: 'bg-blue-100', text: 'text-blue-800', border: 'border-blue-300', dot: 'bg-blue-500' },
+            { bg: 'bg-emerald-100', text: 'text-emerald-800', border: 'border-emerald-300', dot: 'bg-emerald-500' },
+            { bg: 'bg-amber-100', text: 'text-amber-800', border: 'border-amber-300', dot: 'bg-amber-500' },
+            { bg: 'bg-purple-100', text: 'text-purple-800', border: 'border-purple-300', dot: 'bg-purple-500' },
+            { bg: 'bg-rose-100', text: 'text-rose-800', border: 'border-rose-300', dot: 'bg-rose-500' },
+            { bg: 'bg-cyan-100', text: 'text-cyan-800', border: 'border-cyan-300', dot: 'bg-cyan-500' },
+            { bg: 'bg-fuchsia-100', text: 'text-fuchsia-800', border: 'border-fuchsia-300', dot: 'bg-fuchsia-500' },
+            { bg: 'bg-teal-100', text: 'text-teal-800', border: 'border-teal-300', dot: 'bg-teal-500' }
+        ];
+
+        function getStaffColor(name) {
+            let hash = 0;
+            for (let i = 0; i < name.length; i++) {
+                hash = name.charCodeAt(i) + ((hash << 5) - hash);
+            }
+            return colorPalettes[Math.abs(hash) % colorPalettes.length];
+        }
+
+        /**
+         * 初始化應用程式
+         */
+        document.addEventListener('DOMContentLoaded', () => {
+            loadFromStorage();
+            initTimeSelectors();
+            initDateInput();
+            setupEventListeners();
+            renderAll();
+        });
+
+        function loadFromStorage() {
+            try {
+                const savedShifts = localStorage.getItem('smart_shift_data');
+                if (savedShifts) {
+                    shifts = JSON.parse(savedShifts);
+                } else {
+                    const todayStr = formatDate(new Date());
+                    shifts = [
+                        { id: 'demo-1', name: '王小明', date: todayStr, startHour: 9, endHour: 17, duration: 8 }
+                    ];
+                }
+
+                const savedSettings = localStorage.getItem('smart_shift_settings');
+                if (savedSettings) {
+                    appSettings = { ...appSettings, ...JSON.parse(savedSettings) };
+                }
+            } catch (e) {
+                console.error('讀取資料失敗:', e);
+            }
+        }
+
+        function saveToStorage() {
+            try {
+                localStorage.setItem('smart_shift_data', JSON.stringify(shifts));
+                localStorage.setItem('smart_shift_settings', JSON.stringify(appSettings));
+            } catch (e) {
+                showToast('儲存資料失敗，請檢查瀏覽器設定', 'error');
+            }
+        }
+
+        function initTimeSelectors() {
+            const startSelect = document.getElementById('startHour');
+            const endSelect = document.getElementById('endHour');
+            startSelect.innerHTML = '';
+            endSelect.innerHTML = '';
+
+            for (let h = 0; h < 24; h++) {
+                const opt = new Option(`${String(h).padStart(2, '0')}:00`, h);
+                if (h === 9) opt.selected = true;
+                startSelect.add(opt);
+            }
+
+            for (let h = 1; h <= 24; h++) {
+                const label = h === 24 ? '24:00 (跨日)' : `${String(h).padStart(2, '0')}:00`;
+                const opt = new Option(label, h);
+                if (h === 17) opt.selected = true;
+                endSelect.add(opt);
+            }
+            updateDurationPreview();
+        }
+
+        function initDateInput() {
+            document.getElementById('shiftDate').value = formatDate(new Date());
+        }
+
+        function setupEventListeners() {
+            document.getElementById('startHour').addEventListener('change', updateDurationPreview);
+            document.getElementById('endHour').addEventListener('change', updateDurationPreview);
+            document.getElementById('shiftForm').addEventListener('submit', handleFormSubmit);
+            document.getElementById('filterStaff').addEventListener('change', (e) => {
+                selectedStaffFilter = e.target.value;
+                renderAll();
+            });
+        }
+
+        /**
+         * 快速套用班別預設時間
+         */
+        function applyPreset(start, end) {
+            document.getElementById('startHour').value = start;
+            document.getElementById('endHour').value = end;
+            updateDurationPreview();
+            showToast(`已套用時段：${formatHour(start)} - ${formatHour(end)}`, 'info');
+        }
+
+        function updateDurationPreview() {
+            const start = parseInt(document.getElementById('startHour').value, 10);
+            const end = parseInt(document.getElementById('endHour').value, 10);
+            const previewEl = document.getElementById('previewDuration');
+
+            if (end <= start) {
+                previewEl.textContent = '結束時間必須晚於開始時間';
+                previewEl.className = 'text-rose-600 font-bold text-sm';
+            } else {
+                previewEl.textContent = `${end - start} 小時`;
+                previewEl.className = 'text-indigo-700 font-bold text-base';
+            }
+        }
+
+        /**
+         * 切換「批次多日勾選模式」
+         */
+        function toggleBatchMode() {
+            if (editingShiftId) {
+                showToast('編輯模式下無法使用多日勾選', 'error');
+                return;
+            }
+            isBatchMode = !isBatchMode;
+            const singleWrapper = document.getElementById('singleDateWrapper');
+            const batchWrapper = document.getElementById('batchDateWrapper');
+            const toggleText = document.getElementById('batchModeText');
+            const toggleBtn = document.getElementById('batchModeToggle');
+
+            if (isBatchMode) {
+                singleWrapper.classList.add('hidden');
+                batchWrapper.classList.remove('hidden');
+                toggleText.textContent = '切回單日選擇';
+                toggleBtn.classList.replace('bg-indigo-50', 'bg-indigo-600');
+                toggleBtn.classList.replace('text-indigo-600', 'text-white');
+                
+                // 將目前單日輸入框的日期自動加入勾選
+                const currentSingle = document.getElementById('shiftDate').value;
+                if (currentSingle) selectedBatchDates.add(currentSingle);
+                renderBatchDatesUI();
+            } else {
+                singleWrapper.classList.remove('hidden');
+                batchWrapper.classList.add('hidden');
+                toggleText.textContent = '開啟多日勾選';
+                toggleBtn.classList.replace('bg-indigo-600', 'bg-indigo-50');
+                toggleBtn.classList.replace('text-white', 'text-indigo-600');
+            }
+            renderCalendar();
+        }
+
+        function clearBatchDates() {
+            selectedBatchDates.clear();
+            renderBatchDatesUI();
+            renderCalendar();
+        }
+
+        function renderBatchDatesUI() {
+            const countEl = document.getElementById('selectedDatesCount');
+            const badgesEl = document.getElementById('selectedDatesBadges');
+            const sortedDates = Array.from(selectedBatchDates).sort();
+            
+            countEl.textContent = sortedDates.length;
+            if (sortedDates.length === 0) {
+                badgesEl.innerHTML = '<span class="text-xs text-slate-400 italic">請點擊右側月曆格子勾選多個日期...</span>';
+            } else {
+                badgesEl.innerHTML = sortedDates.map(d => `
+                    <span class="inline-flex items-center bg-white border border-indigo-200 text-indigo-800 text-[11px] font-medium px-2 py-0.5 rounded-md">
+                        ${d.slice(5)}
+                        <button type="button" onclick="toggleDateInBatch('${d}')" class="ml-1 text-slate-400 hover:text-rose-600">
+                            <i class="fa-solid fa-xmark"></i>
+                        </button>
+                    </span>
+                `).join('');
+            }
+        }
+
+        function toggleDateInBatch(dateStr) {
+            if (selectedBatchDates.has(dateStr)) {
+                selectedBatchDates.delete(dateStr);
+            } else {
+                selectedBatchDates.add(dateStr);
+            }
+            renderBatchDatesUI();
+            renderCalendar();
+        }
+
+        /**
+         * 進入編輯模式
+         */
+        function startEditShift(id) {
+            const shift = shifts.find(s => s.id === id);
+            if (!shift) return;
+
+            // 若原本在批次模式，先關閉
+            if (isBatchMode) toggleBatchMode();
+
+            editingShiftId = id;
+            document.getElementById('editingShiftId').value = id;
+            document.getElementById('staffName').value = shift.name;
+            document.getElementById('shiftDate').value = shift.date;
+            document.getElementById('startHour').value = shift.startHour;
+            document.getElementById('endHour').value = shift.endHour;
+            updateDurationPreview();
+
+            // 變更表單視覺樣式提示正在編輯
+            const formCard = document.getElementById('formCard');
+            formCard.classList.add('ring-2', 'ring-amber-400', 'bg-amber-50/20');
+            document.getElementById('formTitle').innerHTML = `<i class="fa-solid fa-pen-to-square text-amber-500 mr-2"></i><span>編輯排班時段</span>`;
+            document.getElementById('cancelEditBtn').classList.remove('hidden');
+            document.getElementById('batchModeToggle').classList.add('hidden');
+            
+            const submitBtn = document.getElementById('submitBtn');
+            submitBtn.innerHTML = `<i class="fa-solid fa-check"></i><span>儲存修改</span>`;
+            submitBtn.classList.replace('bg-indigo-600', 'bg-amber-600');
+            submitBtn.classList.replace('hover:bg-indigo-700', 'hover:bg-amber-700');
+
+            // 手機版自動捲動至表單
+            formCard.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        }
+
+        /**
+         * 離開編輯模式
+         */
+        function exitEditMode() {
+            editingShiftId = null;
+            document.getElementById('editingShiftId').value = '';
+            
+            const formCard = document.getElementById('formCard');
+            formCard.classList.remove('ring-2', 'ring-amber-400', 'bg-amber-50/20');
+            document.getElementById('formTitle').innerHTML = `<i class="fa-solid fa-user-clock text-indigo-600 mr-2"></i><span>新增排班時段</span>`;
+            document.getElementById('cancelEditBtn').classList.add('hidden');
+            document.getElementById('batchModeToggle').classList.remove('hidden');
+
+            const submitBtn = document.getElementById('submitBtn');
+            submitBtn.innerHTML = `<i class="fa-solid fa-plus"></i><span>加入排班表</span>`;
+            submitBtn.classList.replace('bg-amber-600', 'bg-indigo-600');
+            submitBtn.classList.replace('hover:bg-amber-700', 'hover:bg-indigo-700');
+        }
+
+        /**
+         * 表單送出：處理「新增（單日/批次）」或「編輯更新」
+         */
+        function handleFormSubmit(e) {
+            e.preventDefault();
+
+            const name = document.getElementById('staffName').value.trim();
+            const startHour = parseInt(document.getElementById('startHour').value, 10);
+            const endHour = parseInt(document.getElementById('endHour').value, 10);
+
+            if (!name) return showToast('請輸入人員姓名', 'error');
+            if (endHour <= startHour) return showToast('結束時間必須晚於開始時間', 'error');
+
+            // 1. 編輯模式更新
+            if (editingShiftId) {
+                const date = document.getElementById('shiftDate').value;
+                if (!date) return showToast('請選擇排班日期', 'error');
+
+                // 檢查重疊 (排除自己)
+                const hasOverlap = shifts.some(s => 
+                    s.id !== editingShiftId &&
+                    s.name === name && 
+                    s.date === date && 
+                    (startHour < s.endHour && endHour > s.startHour)
+                );
+                if (hasOverlap) {
+                    return showToast(`${name} 在 ${date} 已有重疊的排班時段！`, 'error');
+                }
+
+                const idx = shifts.findIndex(s => s.id === editingShiftId);
+                if (idx !== -1) {
+                    shifts[idx] = {
+                        ...shifts[idx],
+                        name,
+                        date,
+                        startHour,
+                        endHour,
+                        duration: endHour - startHour
+                    };
+                    saveToStorage();
+                    exitEditMode();
+                    renderAll();
+                    showToast(`已成功更新 ${name} 的排班紀錄`, 'success');
+                }
+                return;
+            }
+
+            // 2. 新增模式 (單日或批次多日)
+            let targetDates = [];
+            if (isBatchMode) {
+                targetDates = Array.from(selectedBatchDates).sort();
+                if (targetDates.length === 0) {
+                    return showToast('請在右側月曆勾選至少一個日期', 'error');
+                }
+            } else {
+                const singleDate = document.getElementById('shiftDate').value;
+                if (!singleDate) return showToast('請選擇排班日期', 'error');
+                targetDates = [singleDate];
+            }
+
+            let addedCount = 0;
+            let skippedDates = [];
+
+            targetDates.forEach(date => {
+                const hasOverlap = shifts.some(s => 
+                    s.name === name && 
+                    s.date === date && 
+                    (startHour < s.endHour && endHour > s.startHour)
+                );
+
+                if (hasOverlap) {
+                    skippedDates.push(date.slice(5));
+                } else {
+                    shifts.push({
+                        id: Date.now().toString() + Math.random().toString(36).substr(2, 5),
+                        name,
+                        date,
+                        startHour,
+                        endHour,
+                        duration: endHour - startHour
+                    });
+                    addedCount++;
+                }
+            });
+
+            if (addedCount > 0) {
+                saveToStorage();
+                if (!isBatchMode) {
+                    const [y, m] = targetDates[0].split('-').map(Number);
+                    currentDate = new Date(y, m - 1, 1);
+                } else {
+                    selectedBatchDates.clear();
+                    renderBatchDatesUI();
+                }
+                renderAll();
+            }
+
+            if (addedCount > 0 && skippedDates.length === 0) {
+                showToast(`已成功為 ${name} 新增 ${addedCount} 筆排班`, 'success');
+            } else if (addedCount > 0 && skippedDates.length > 0) {
+                showToast(`新增 ${addedCount} 筆；略過時段重疊日期：${skippedDates.join(', ')}`, 'info');
+            } else {
+                showToast(`所選日期皆有時段重疊，未新增排班`, 'error');
+            }
+        }
+
+        /**
+         * 刪除與清除功能
+         */
+        function confirmDeleteShift(id) {
+            const target = shifts.find(s => s.id === id);
+            if (!target) return;
+
+            openConfirmModal(
+                '刪除排班紀錄',
+                `確定要刪除「${target.name}」在 ${target.date} (${formatHour(target.startHour)} - ${formatHour(target.endHour)}) 的排班嗎？`,
+                () => {
+                    if (editingShiftId === id) exitEditMode();
+                    shifts = shifts.filter(s => s.id !== id);
+                    saveToStorage();
+                    renderAll();
+                    showToast('已刪除該筆排班紀錄', 'info');
+                }
+            );
+        }
+
+        function confirmClearMonth() {
+            const yearMonthPrefix = getYearMonthPrefix(currentDate);
+            const monthShifts = shifts.filter(s => s.date.startsWith(yearMonthPrefix));
+            if (monthShifts.length === 0) return showToast('本月目前沒有任何排班紀錄', 'info');
+
+            openConfirmModal(
+                '清除本月排班',
+                `確定要清除 ${currentDate.getFullYear()}年 ${currentDate.getMonth() + 1}月 的所有排班紀錄（共 ${monthShifts.length} 筆）嗎？`,
+                () => {
+                    exitEditMode();
+                    shifts = shifts.filter(s => !s.date.startsWith(yearMonthPrefix));
+                    saveToStorage();
+                    renderAll();
+                    showToast('已清除本月所有排班紀錄', 'info');
+                }
+            );
+        }
+
+        /**
+         * 薪資與假日計算核心邏輯
+         */
+        function isWeekend(dateStr) {
+            const day = new Date(dateStr + 'T00:00:00').getDay();
+            return day === 0 || day === 6; // 週日或週六
+        }
+
+        function getStaffRule(name) {
+            const custom = appSettings.staffConfigs[name] || {};
+            return {
+                rate: custom.rate !== undefined && custom.rate !== '' ? Number(custom.rate) : appSettings.defaultRate,
+                maxHours: custom.maxHours !== undefined && custom.maxHours !== '' ? Number(custom.maxHours) : appSettings.defaultMaxHours
+            };
+        }
+
+        function calculateShiftPay(shift) {
+            const rule = getStaffRule(shift.name);
+            const mult = isWeekend(shift.date) ? appSettings.holidayMultiplier : 1;
+            return Math.round(shift.duration * rule.rate * mult);
+        }
+
+        /**
+         * 月曆導覽與日期點擊
+         */
+        function changeMonth(delta) {
+            currentDate.setMonth(currentDate.getMonth() + delta);
+            renderAll();
+        }
+
+        function goToToday() {
+            currentDate = new Date();
+            renderAll();
+        }
+
+        function handleCalendarCellClick(dateStr) {
+            if (isBatchMode) {
+                toggleDateInBatch(dateStr);
+            } else {
+                document.getElementById('shiftDate').value = dateStr;
+                document.getElementById('staffName').focus();
+                showToast(`已選擇日期：${dateStr}`, 'info');
+            }
+        }
+
+        /**
+         * 拖曳複製班表邏輯
+         */
+        function handleDragStart(e, shiftId) {
+            draggedShiftId = shiftId;
+            e.dataTransfer.effectAllowed = 'copy';
+            e.dataTransfer.setData('text/plain', shiftId);
+            e.currentTarget.classList.add('dragging');
+        }
+
+        function handleDragEnd(e) {
+            e.currentTarget.classList.remove('dragging');
+            document.querySelectorAll('.drag-over').forEach(el => el.classList.remove('drag-over'));
+        }
+
+        function handleDragOver(e) {
+            e.preventDefault();
+            e.dataTransfer.dropEffect = 'copy';
+            e.currentTarget.classList.add('drag-over');
+        }
+
+        function handleDragLeave(e) {
+            e.currentTarget.classList.remove('drag-over');
+        }
+
+        function handleDrop(e, targetDateStr) {
+            e.preventDefault();
+            e.currentTarget.classList.remove('drag-over');
+            
+            const sourceId = draggedShiftId || e.dataTransfer.getData('text/plain');
+            const sourceShift = shifts.find(s => s.id === sourceId);
+            if (!sourceShift || sourceShift.date === targetDateStr) return;
+
+            // 檢查目標日期是否時段重疊
+            const hasOverlap = shifts.some(s => 
+                s.name === sourceShift.name && 
+                s.date === targetDateStr && 
+                (sourceShift.startHour < s.endHour && sourceShift.endHour > s.startHour)
+            );
+
+            if (hasOverlap) {
+                showToast(`複製失敗：${sourceShift.name} 在 ${targetDateStr} 已有重疊時段`, 'error');
+                return;
+            }
+
+            shifts.push({
+                id: Date.now().toString() + Math.random().toString(36).substr(2, 5),
+                name: sourceShift.name,
+                date: targetDateStr,
+                startHour: sourceShift.startHour,
+                endHour: sourceShift.endHour,
+                duration: sourceShift.duration
+            });
+
+            saveToStorage();
+            renderAll();
+            showToast(`已複製 ${sourceShift.name} 的班表至 ${targetDateStr}`, 'success');
+        }
+
+        /**
+         * 統一重新渲染所有畫面區塊
+         */
+        function renderAll() {
+            updateStaffLists();
+            renderCalendar();
+            renderSummaryAndTable();
+        }
+
+        function updateStaffLists() {
+            const uniqueNames = [...new Set([
+                ...shifts.map(s => s.name),
+                ...Object.keys(appSettings.staffConfigs)
+            ])].sort();
+            
+            document.getElementById('staffList').innerHTML = uniqueNames
+                .map(name => `<option value="${escapeHtml(name)}">`).join('');
+
+            const filterSelect = document.getElementById('filterStaff');
+            const currentVal = filterSelect.value;
+            filterSelect.innerHTML = '<option value="ALL">顯示所有人員</option>' + 
+                uniqueNames.map(name => `<option value="${escapeHtml(name)}">${escapeHtml(name)}</option>`).join('');
+            
+            if (uniqueNames.includes(currentVal)) {
+                filterSelect.value = currentVal;
+            } else {
+                filterSelect.value = 'ALL';
+                selectedStaffFilter = 'ALL';
+            }
+        }
+
+        /**
+         * 渲染月曆視圖
+         */
+        function renderCalendar() {
+            const year = currentDate.getFullYear();
+            const month = currentDate.getMonth();
+            document.getElementById('currentMonthLabel').textContent = `${year}年 ${month + 1}月`;
+
+            const grid = document.getElementById('calendarGrid');
+            grid.innerHTML = '';
+
+            const firstDayOfMonth = new Date(year, month, 1).getDay();
+            const daysInMonth = new Date(year, month + 1, 0).getDate();
+            const todayStr = formatDate(new Date());
+            const yearMonthPrefix = `${year}-${String(month + 1).padStart(2, '0')}`;
+
+            const filteredShifts = shifts.filter(s => {
+                const matchMonth = s.date.startsWith(yearMonthPrefix);
+                const matchStaff = selectedStaffFilter === 'ALL' || s.name === selectedStaffFilter;
+                return matchMonth && matchStaff;
+            });
+
+            for (let i = 0; i < firstDayOfMonth; i++) {
+                const emptyCell = document.createElement('div');
+                emptyCell.className = 'bg-slate-50/60 rounded-xl min-h-[95px] sm:min-h-[120px] border border-transparent';
+                grid.appendChild(emptyCell);
+            }
+
+            for (let day = 1; day <= daysInMonth; day++) {
+                const dateStr = `${yearMonthPrefix}-${String(day).padStart(2, '0')}`;
+                const isToday = dateStr === todayStr;
+                const weekend = isWeekend(dateStr);
+                const isBatchSelected = isBatchMode && selectedBatchDates.has(dateStr);
+
+                const dayShifts = filteredShifts
+                    .filter(s => s.date === dateStr)
+                    .sort((a, b) => a.startHour - b.startHour);
+
+                const cell = document.createElement('div');
+                let cellStyle = 'bg-white border-slate-200';
+                if (isBatchSelected) {
+                    cellStyle = 'bg-indigo-50 border-indigo-500 ring-2 ring-indigo-300';
+                } else if (isToday) {
+                    cellStyle = 'bg-indigo-50/30 border-indigo-300';
+                } else if (weekend) {
+                    cellStyle = 'bg-rose-50/30 border-slate-200';
+                }
+
+                cell.className = `rounded-xl border p-1.5 sm:p-2 min-h-[100px] sm:min-h-[125px] flex flex-col transition cursor-pointer hover:border-indigo-400 ${cellStyle}`;
+                
+                // 綁定點擊與拖曳放置事件
+                cell.onclick = (e) => {
+                    if (e.target.closest('.shift-badge')) return;
+                    handleCalendarCellClick(dateStr);
+                };
+                cell.ondragover = handleDragOver;
+                cell.ondragleave = handleDragLeave;
+                cell.ondrop = (e) => handleDrop(e, dateStr);
+
+                // 日期數字標題
+                const dayHeader = document.createElement('div');
+                dayHeader.className = 'flex items-center justify-between mb-1';
+                dayHeader.innerHTML = `
+                    <div class="flex items-center space-x-1">
+                        <span class="text-xs sm:text-sm font-bold w-6 h-6 flex items-center justify-center rounded-full ${
+                            isToday ? 'bg-indigo-600 text-white' : (weekend ? 'text-rose-600' : 'text-slate-700')
+                        }">${day}</span>
+                        ${isBatchMode ? `<i class="fa-solid ${isBatchSelected ? 'fa-square-check text-indigo-600' : 'fa-regular fa-square text-slate-300'} text-xs"></i>` : ''}
+                    </div>
+                    ${dayShifts.length > 0 ? `<span class="text-[10px] text-slate-400 font-medium hidden sm:inline">${dayShifts.reduce((acc, cur) => acc + cur.duration, 0)}h</span>` : ''}
+                `;
+                cell.appendChild(dayHeader);
+
+                // 排班標籤列表
+                const badgesContainer = document.createElement('div');
+                badgesContainer.className = 'space-y-1 overflow-y-auto max-h-[90px] pr-0.5';
+
+                dayShifts.forEach(shift => {
+                    const color = getStaffColor(shift.name);
+                    const badge = document.createElement('div');
+                    badge.draggable = true;
+                    badge.className = `shift-badge group relative text-[11px] sm:text-xs px-1.5 py-1 rounded-lg border ${color.bg} ${color.text} ${color.border} flex items-center justify-between transition hover:brightness-95 cursor-grab active:cursor-grabbing`;
+                    badge.title = `${shift.name}: ${formatHour(shift.startHour)} - ${formatHour(shift.endHour)} (點擊編輯 / 拖曳至他日複製)`;
+                    
+                    badge.innerHTML = `
+                        <div class="truncate leading-tight pointer-events-none">
+                            <span class="font-bold">${escapeHtml(shift.name)}</span>
+                            <span class="block sm:inline text-[10px] opacity-90">${String(shift.startHour).padStart(2,'0')}-${String(shift.endHour).padStart(2,'0')}</span>
+                        </div>
+                        <button type="button" class="delete-btn opacity-0 group-hover:opacity-100 text-rose-600 hover:text-rose-800 ml-1 transition no-print" title="刪除">
+                            <i class="fa-solid fa-xmark"></i>
+                        </button>
+                    `;
+
+                    // 拖曳事件
+                    badge.ondragstart = (e) => handleDragStart(e, shift.id);
+                    badge.ondragend = handleDragEnd;
+
+                    // 點擊標籤進入編輯模式；點擊 X 刪除
+                    badge.onclick = (e) => {
+                        e.stopPropagation();
+                        if (e.target.closest('.delete-btn')) {
+                            confirmDeleteShift(shift.id);
+                        } else {
+                            startEditShift(shift.id);
+                        }
+                    };
+
+                    badgesContainer.appendChild(badge);
+                });
+
+                cell.appendChild(badgesContainer);
+                grid.appendChild(cell);
+            }
+        }
+
+        /**
+         * 渲染當月工時、薪資統計卡片與詳細紀錄總表
+         */
+        function renderSummaryAndTable() {
+            const year = currentDate.getFullYear();
+            const month = currentDate.getMonth();
+            const yearMonthPrefix = `${year}-${String(month + 1).padStart(2, '0')}`;
+
+            document.getElementById('summaryMonthTitle').textContent = `${year}年 ${month + 1}月`;
+
+            const monthShifts = shifts.filter(s => {
+                const matchMonth = s.date.startsWith(yearMonthPrefix);
+                const matchStaff = selectedStaffFilter === 'ALL' || s.name === selectedStaffFilter;
+                return matchMonth && matchStaff;
+            });
+
+            // 計算總工時與總薪資
+            let totalHours = 0;
+            let totalPay = 0;
+            const staffStats = {};
+
+            monthShifts.forEach(s => {
+                const pay = calculateShiftPay(s);
+                const weekend = isWeekend(s.date);
+                totalHours += s.duration;
+                totalPay += pay;
+
+                if (!staffStats[s.name]) {
+                    staffStats[s.name] = {
+                        name: s.name,
+                        weekdayHours: 0,
+                        holidayHours: 0,
+                        totalHours: 0,
+                        totalPay: 0,
+                        count: 0
+                    };
+                }
+                if (weekend) {
+                    staffStats[s.name].holidayHours += s.duration;
+                } else {
+                    staffStats[s.name].weekdayHours += s.duration;
+                }
+                staffStats[s.name].totalHours += s.duration;
+                staffStats[s.name].totalPay += pay;
+                staffStats[s.name].count += 1;
+            });
+
+            document.getElementById('totalMonthHours').textContent = totalHours;
+            document.getElementById('totalMonthPay').textContent = `$${totalPay.toLocaleString()}`;
+
+            // 1. 渲染人員統計卡片 (含工時上限進度條與超時警示)
+            const cardsContainer = document.getElementById('staffSummaryCards');
+            const statsArray = Object.values(staffStats).sort((a, b) => b.totalHours - a.totalHours);
+
+            if (statsArray.length === 0) {
+                cardsContainer.innerHTML = `
+                    <div class="col-span-full bg-slate-50 rounded-xl p-6 text-center text-slate-500 text-sm border border-dashed border-slate-300">
+                        本月尚無排班統計資料，請從上方表單新增排班。
+                    </div>
+                `;
+            } else {
+                cardsContainer.innerHTML = statsArray.map(stat => {
+                    const color = getStaffColor(stat.name);
+                    const rule = getStaffRule(stat.name);
+                    const isOverLimit = stat.totalHours > rule.maxHours;
+                    const usagePercent = Math.min(100, Math.round((stat.totalHours / rule.maxHours) * 100));
+
+                    return `
+                        <div class="bg-white rounded-xl border ${isOverLimit ? 'border-rose-400 ring-1 ring-rose-200' : 'border-slate-200'} p-4 shadow-sm flex flex-col justify-between space-y-3">
+                            <div class="flex items-start justify-between">
+                                <div class="flex items-center space-x-3">
+                                    <div class="w-10 h-10 rounded-full ${color.bg} ${color.text} flex items-center justify-center font-bold text-base shrink-0">
+                                        ${escapeHtml(stat.name.charAt(0))}
+                                    </div>
+                                    <div>
+                                        <div class="font-bold text-slate-900 flex items-center">
+                                            ${escapeHtml(stat.name)}
+                                            ${isOverLimit ? `<span class="ml-2 text-[10px] bg-rose-100 text-rose-700 px-1.5 py-0.5 rounded font-bold"><i class="fa-solid fa-triangle-exclamation mr-0.5"></i>超出上限</span>` : ''}
+                                        </div>
+                                        <div class="text-xs text-slate-500">時薪 $${rule.rate} · 共 ${stat.count} 班</div>
+                                    </div>
+                                </div>
+                                <div class="text-right">
+                                    <div class="text-lg font-bold text-emerald-600">$${stat.totalPay.toLocaleString()}</div>
+                                    <div class="text-xs font-semibold ${isOverLimit ? 'text-rose-600' : 'text-indigo-600'}">${stat.totalHours} / ${rule.maxHours} 小時</div>
+                                </div>
+                            </div>
+
+                            <!-- 工時進度條與平假日明細 -->
+                            <div class="space-y-1.5">
+                                <div class="w-full bg-slate-100 rounded-full h-1.5 overflow-hidden">
+                                    <div class="${isOverLimit ? 'bg-rose-500' : 'bg-indigo-500'} h-1.5 rounded-full" style="width: ${usagePercent}%"></div>
+                                </div>
+                                <div class="flex justify-between text-[11px] text-slate-500">
+                                    <span>平日: ${stat.weekdayHours}h</span>
+                                    <span>假日(${appSettings.holidayMultiplier}x): ${stat.holidayHours}h</span>
+                                </div>
+                            </div>
+                        </div>
+                    `;
+                }).join('');
+            }
+
+            // 2. 渲染詳細時間紀錄表
+            const tbody = document.getElementById('recordsTableBody');
+            const sortedShifts = [...monthShifts].sort((a, b) => a.date.localeCompare(b.date) || a.startHour - b.startHour);
+
+            if (sortedShifts.length === 0) {
+                tbody.innerHTML = `
+                    <tr>
+                        <td colspan="6" class="px-4 py-8 text-center text-slate-500">本月尚無任何排班時間紀錄</td>
+                    </tr>
+                `;
+            } else {
+                const weekDays = ['週日', '週一', '週二', '週三', '週四', '週五', '週六'];
+                tbody.innerHTML = sortedShifts.map(s => {
+                    const color = getStaffColor(s.name);
+                    const dateObj = new Date(s.date + 'T00:00:00');
+                    const dayOfWeek = weekDays[dateObj.getDay()];
+                    const weekend = isWeekend(s.date);
+                    const pay = calculateShiftPay(s);
+
+                    return `
+                        <tr class="hover:bg-slate-50 transition">
+                            <td class="px-4 py-3 whitespace-nowrap text-slate-800 font-medium">
+                                ${s.date} <span class="text-xs text-slate-400 ml-1">(${dayOfWeek})</span>
+                                ${weekend ? `<span class="ml-1.5 text-[10px] bg-amber-100 text-amber-800 px-1.5 py-0.5 rounded font-medium">假日 ${appSettings.holidayMultiplier}x</span>` : ''}
+                            </td>
+                            <td class="px-4 py-3 whitespace-nowrap">
+                                <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium ${color.bg} ${color.text}">
+                                    <span class="w-1.5 h-1.5 rounded-full ${color.dot} mr-1.5"></span>
+                                    ${escapeHtml(s.name)}
+                                </span>
+                            </td>
+                            <td class="px-4 py-3 whitespace-nowrap text-slate-700 font-mono">
+                                ${formatHour(s.startHour)} ~ ${formatHour(s.endHour)}
+                            </td>
+                            <td class="px-4 py-3 whitespace-nowrap font-semibold text-indigo-600">
+                                ${s.duration} 小時
+                            </td>
+                            <td class="px-4 py-3 whitespace-nowrap font-semibold text-emerald-600">
+                                $${pay.toLocaleString()}
+                            </td>
+                            <td class="px-4 py-3 whitespace-nowrap text-right space-x-1 no-print">
+                                <button onclick="startEditShift('${s.id}')" class="text-slate-400 hover:text-indigo-600 p-1.5 rounded-lg hover:bg-indigo-50 transition" title="編輯此紀錄">
+                                    <i class="fa-solid fa-pen-to-square"></i>
+                                </button>
+                                <button onclick="confirmDeleteShift('${s.id}')" class="text-slate-400 hover:text-rose-600 p-1.5 rounded-lg hover:bg-rose-50 transition" title="刪除此紀錄">
+                                    <i class="fa-solid fa-trash-can"></i>
+                                </button>
+                            </td>
+                        </tr>
+                    `;
+                }).join('');
+            }
+        }
+
+        /**
+         * 薪資與工時上限設定 Modal 控制
+         */
+        function openSettingsModal() {
+            document.getElementById('settingDefaultRate').value = appSettings.defaultRate;
+            document.getElementById('settingHolidayMult').value = appSettings.holidayMultiplier;
+            document.getElementById('settingDefaultLimit').value = appSettings.defaultMaxHours;
+
+            const uniqueNames = [...new Set([
+                ...shifts.map(s => s.name),
+                ...Object.keys(appSettings.staffConfigs)
+            ])].sort();
+
+            const container = document.getElementById('individualStaffSettings');
+            if (uniqueNames.length === 0) {
+                container.innerHTML = '<p class="text-xs text-slate-400 py-2">尚無人員資料，新增排班後即可在此設定個別員工時薪與上限。</p>';
+            } else {
+                container.innerHTML = uniqueNames.map(name => {
+                    const cfg = appSettings.staffConfigs[name] || {};
+                    return `
+                        <div class="flex flex-col sm:flex-row sm:items-center justify-between bg-white border border-slate-200 p-2.5 rounded-xl gap-2" data-staff-row="${escapeHtml(name)}">
+                            <span class="font-bold text-sm text-slate-800">${escapeHtml(name)}</span>
+                            <div class="flex items-center space-x-2">
+                                <div class="flex items-center space-x-1">
+                                    <label class="text-xs text-slate-500">時薪:</label>
+                                    <input type="number" class="staff-rate-input w-20 rounded-lg border border-slate-300 px-2 py-1 text-xs" placeholder="${appSettings.defaultRate}" value="${cfg.rate ?? ''}">
+                                </div>
+                                <div class="flex items-center space-x-1">
+                                    <label class="text-xs text-slate-500">上限(h):</label>
+                                    <input type="number" class="staff-limit-input w-20 rounded-lg border border-slate-300 px-2 py-1 text-xs" placeholder="${appSettings.defaultMaxHours}" value="${cfg.maxHours ?? ''}">
+                                </div>
+                            </div>
+                        </div>
+                    `;
+                }).join('');
+            }
+
+            document.getElementById('settingsModal').classList.remove('hidden');
+        }
+
+        function closeSettingsModal() {
+            document.getElementById('settingsModal').classList.add('hidden');
+        }
+
+        function saveSettings() {
+            const defRate = parseFloat(document.getElementById('settingDefaultRate').value);
+            const holMult = parseFloat(document.getElementById('settingHolidayMult').value);
+            const defLimit = parseFloat(document.getElementById('settingDefaultLimit').value);
+
+            if (!isNaN(defRate) && defRate >= 0) appSettings.defaultRate = defRate;
+            if (!isNaN(holMult) && holMult >= 1) appSettings.holidayMultiplier = holMult;
+            if (!isNaN(defLimit) && defLimit >= 1) appSettings.defaultMaxHours = defLimit;
+
+            document.querySelectorAll('[data-staff-row]').forEach(row => {
+                const name = row.getAttribute('data-staff-row');
+                const rateVal = row.querySelector('.staff-rate-input').value.trim();
+                const limitVal = row.querySelector('.staff-limit-input').value.trim();
+
+                appSettings.staffConfigs[name] = {
+                    rate: rateVal !== '' ? Number(rateVal) : '',
+                    maxHours: limitVal !== '' ? Number(limitVal) : ''
+                };
+            });
+
+            saveToStorage();
+            closeSettingsModal();
+            renderAll();
+            showToast('已更新薪資費率與工時上限設定', 'success');
+        }
+
+        /**
+         * 匯出當月排班與薪資報表為 CSV
+         */
+        function exportToCSV() {
+            const year = currentDate.getFullYear();
+            const month = currentDate.getMonth();
+            const yearMonthPrefix = `${year}-${String(month + 1).padStart(2, '0')}`;
+
+            const monthShifts = shifts
+                .filter(s => s.date.startsWith(yearMonthPrefix))
+                .sort((a, b) => a.date.localeCompare(b.date) || a.startHour - b.startHour);
+
+            if (monthShifts.length === 0) return showToast('本月沒有可匯出的排班資料', 'error');
+
+            let csvContent = '\uFEFF';
+            csvContent += '日期,日期屬性,人員姓名,開始時間,結束時間,工作時數(小時),預估薪資(元)\n';
+
+            monthShifts.forEach(s => {
+                const type = isWeekend(s.date) ? `假日(${appSettings.holidayMultiplier}x)` : '平日';
+                const pay = calculateShiftPay(s);
+                csvContent += `${s.date},${type},"${s.name}",${formatHour(s.startHour)},${formatHour(s.endHour)},${s.duration},${pay}\n`;
+            });
+
+            csvContent += '\n人員姓名,平日工時,假日工時,當月總工時,工時上限,預估總薪資(元)\n';
+            const staffTotals = {};
+            monthShifts.forEach(s => {
+                if (!staffTotals[s.name]) staffTotals[s.name] = { weekday: 0, holiday: 0, total: 0, pay: 0 };
+                if (isWeekend(s.date)) staffTotals[s.name].holiday += s.duration;
+                else staffTotals[s.name].weekday += s.duration;
+                staffTotals[s.name].total += s.duration;
+                staffTotals[s.name].pay += calculateShiftPay(s);
+            });
+
+            Object.entries(staffTotals).forEach(([name, stat]) => {
+                const rule = getStaffRule(name);
+                csvContent += `"${name}",${stat.weekday},${stat.holiday},${stat.total},${rule.maxHours},${stat.pay}\n`;
+            });
+
+            const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+            const url = URL.createObjectURL(blob);
+            const link = document.createElement('a');
+            link.href = url;
+            link.download = `排班與薪資總表_${yearMonthPrefix}.csv`;
+            document.body.appendChild(link);
+            link.click();
+            document.body.removeChild(link);
+            URL.revokeObjectURL(url);
+
+            showToast(`已成功匯出 ${yearMonthPrefix} 排班與薪資報表`, 'success');
+        }
+
+        /**
+         * 工具函式
+         */
+        function formatDate(date) {
+            return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+        }
+
+        function getYearMonthPrefix(date) {
+            return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`;
+        }
+
+        function formatHour(h) {
+            return `${String(h).padStart(2, '0')}:00`;
+        }
+
+        function escapeHtml(str) {
+            const div = document.createElement('div');
+            div.textContent = str;
+            return div.innerHTML;
+        }
+
+        function showToast(message, type = 'info') {
+            const container = document.getElementById('toastContainer');
+            const toast = document.createElement('div');
+            const styles = {
+                success: 'bg-emerald-600 text-white',
+                error: 'bg-rose-600 text-white',
+                info: 'bg-slate-800 text-white'
+            };
+            const icons = {
+                success: 'fa-circle-check',
+                error: 'fa-circle-exclamation',
+                info: 'fa-circle-info'
+            };
+
+            toast.className = `${styles[type]} px-4 py-3 rounded-xl shadow-lg flex items-center space-x-2.5 text-sm font-medium transform transition-all duration-300 translate-y-2 opacity-0 pointer-events-auto`;
+            toast.innerHTML = `<i class="fa-solid ${icons[type]}"></i><span>${escapeHtml(message)}</span>`;
+            container.appendChild(toast);
+
+            requestAnimationFrame(() => toast.classList.remove('translate-y-2', 'opacity-0'));
+            setTimeout(() => {
+                toast.classList.add('opacity-0', 'translate-y-2');
+                setTimeout(() => toast.remove(), 300);
+            }, 3000);
+        }
+
+        function openConfirmModal(title, message, onConfirm) {
+            const modal = document.getElementById('confirmModal');
+            document.getElementById('modalTitle').textContent = title;
+            document.getElementById('modalMessage').textContent = message;
+            
+            document.getElementById('modalConfirmBtn').onclick = () => {
+                modal.classList.add('hidden');
+                onConfirm();
+            };
+            document.getElementById('modalCancelBtn').onclick = () => modal.classList.add('hidden');
+            modal.classList.remove('hidden');
+        }
+    </script>
+</body>
+</html>
